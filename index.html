@@ -1077,6 +1077,8 @@
         .iframe-container:not(.sheet-mode-native) .sheet-native { display: none; }
         .iframe-container.sheet-mode-native iframe { display: none; }
         .sheet-native-msg { padding: 20px; color: #8e8e93; font-size: 13px; }
+        .btn-ctrl.sheet-today-btn:not(.is-active) { opacity: .55; }
+        .btn-ctrl.sheet-today-btn.is-active { opacity: 1; box-shadow: inset 0 0 0 2px #30d158; }
         .sheet-native table {
             border-collapse: separate;
             border-spacing: 0;
@@ -1879,6 +1881,7 @@
                         <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
+                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                     </div>
                 </div>
@@ -4264,6 +4267,7 @@ try{window.parent.postMessage({kind:'rdReady'},'*')}catch(e){}
                     <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
+                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                 </div>
             </div>
@@ -7550,6 +7554,11 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
     let sheetFetching = false;
     let sheetHasData = false;
     let sheetLastCsv = null;
+    const SHEET_TODAY_KEY = 'sheetTodayFilter_v1';
+    let sheetTodayOnly = (() => { try { return localStorage.getItem(SHEET_TODAY_KEY) === '1'; } catch (e) { return false; } })();
+    let sheetRows = null;        // data lengkap (tanpa filter)
+    let sheetTodayCount = 0;
+    let sheetRenderedDay = '';
 
     function updateSheetLiveStatus() {
         const time = sheetLastUpdate ? sheetLastUpdate.toLocaleTimeString('id-ID') : '';
@@ -7559,13 +7568,17 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
                 el.style.color = '#ff9f0a';
                 return;
             }
-            el.textContent = sheetAutoOn ? `● LIVE${time ? ' · ' + time : ''}` : '○ Auto mati';
+            el.textContent = sheetAutoOn ? `● LIVE${time ? ' · ' + time : ''}${sheetTodayOnly ? ' · hari ini: ' + sheetTodayCount : ''}` : '○ Auto mati';
             el.style.color = sheetAutoOn ? 'var(--ios-green, #30d158)' : '#8e8e93';
         });
         document.querySelectorAll('.sheet-auto-btn').forEach(btn => {
             btn.textContent = '⏱';
             btn.title = sheetAutoOn ? 'Auto: ON (klik untuk matikan)' : 'Auto: OFF (klik untuk nyalakan)';
             btn.classList.toggle('is-off', !sheetAutoOn);
+        });
+        document.querySelectorAll('.sheet-today-btn').forEach(btn => {
+            btn.classList.toggle('is-active', sheetTodayOnly);
+            btn.title = sheetTodayOnly ? 'Filter hari ini: ON (klik untuk tampilkan semua)' : 'Filter hari ini: OFF (klik untuk hanya respon hari ini)';
         });
         document.querySelectorAll('.sheet-mode-btn').forEach(btn => {
             btn.textContent = sheetMode === 'native' ? '🧾' : '🖼';
@@ -7721,6 +7734,51 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
         });
     }
 
+    function sheetTodayKey() {
+        const t = new Date();
+        return t.getFullYear() + '-' + (t.getMonth() + 1) + '-' + t.getDate();
+    }
+
+    // Baris pertama = judul kolom. Kolom A = Timestamp (dd/mm/yyyy hh:mm:ss).
+    function filterSheetToday(rows) {
+        if (!sheetTodayOnly || !rows || rows.length < 2) { sheetTodayCount = 0; return rows; }
+        const t = new Date(), d = t.getDate(), mo = t.getMonth() + 1, y = t.getFullYear();
+        const out = [rows[0]];
+        for (let i = 1; i < rows.length; i++) {
+            const m = String(rows[i][0]).trim().match(/^(\d{1,4})[\/\-.](\d{1,2})[\/\-.](\d{1,4})/);
+            if (!m) continue;
+            const a = +m[1], b = +m[2], c = +m[3];
+            const ok = m[1].length === 4 ? (a === y && b === mo && c === d) : (a === d && b === mo && c === y);
+            if (ok) out.push(rows[i]);
+        }
+        sheetTodayCount = out.length - 1;
+        return out;
+    }
+
+    function renderSheetFiltered() {
+        if (!sheetRows) return;
+        sheetRenderedDay = sheetTodayKey();
+        renderSheetNative(filterSheetToday(sheetRows));
+        updateSheetLiveStatus();
+    }
+
+    function toggleSheetToday() {
+        sheetTodayOnly = !sheetTodayOnly;
+        try { localStorage.setItem(SHEET_TODAY_KEY, sheetTodayOnly ? '1' : '0'); } catch (e) {}
+        // Filter hanya bisa di mode Tabel; kalau sedang mode asli, pindah ke Tabel.
+        if (sheetTodayOnly && sheetMode !== 'native') {
+            sheetMode = 'native';
+            try { localStorage.setItem(SHEET_MODE_KEY, sheetMode); } catch (e) {}
+            sheetStatusNote = '';
+            sheetHasData = false;
+            applySheetMode();
+            refreshSheet();
+        }
+        document.querySelectorAll('.sheet-native').forEach(box => { box._rendered = false; });   // tanpa efek kedip
+        renderSheetFiltered();
+        updateSheetLiveStatus();
+    }
+
     async function fetchSheetNative() {
         if (sheetFetching) return;
         sheetFetching = true;
@@ -7732,9 +7790,11 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const text = await res.text();
             if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('Sheet tidak dibagikan publik');
-            if (text !== sheetLastCsv) {          // tidak ada perubahan -> lewati render
+            // render ulang jika data berubah, atau hari berganti saat filter "hari ini" aktif
+            if (text !== sheetLastCsv || (sheetTodayOnly && sheetRenderedDay !== sheetTodayKey())) {
                 sheetLastCsv = text;
-                renderSheetNative(normalizeSheetRows(parseCsv(text)));
+                sheetRows = normalizeSheetRows(parseCsv(text));
+                renderSheetFiltered();
             }
             sheetHasData = true;
             sheetStatusNote = '';
