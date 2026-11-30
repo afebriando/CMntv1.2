@@ -1079,8 +1079,8 @@
         .sheet-native-msg { padding: 20px; color: #8e8e93; font-size: 13px; }
         .sheet-native a { color: #6ea8ff; text-decoration: underline; cursor: pointer; }
         .sheet-native.light a { color: #1a56db; }
-        .btn-ctrl.sheet-today-btn:not(.is-active) { opacity: .55; }
-        .btn-ctrl.sheet-today-btn.is-active { opacity: 1; box-shadow: inset 0 0 0 2px #30d158; }
+        .btn-ctrl.sheet-today-btn:not(.is-active), .btn-ctrl.sheet-cols-btn:not(.is-active) { opacity: .55; }
+        .btn-ctrl.sheet-today-btn.is-active, .btn-ctrl.sheet-cols-btn.is-active { opacity: 1; box-shadow: inset 0 0 0 2px #30d158; }
         .sheet-native table {
             border-collapse: separate;
             border-spacing: 0;
@@ -1883,6 +1883,7 @@
                         <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
+                        <button class="btn-ctrl sheet-cols-btn" onclick="toggleSheetCols()" title="Kolom A, B, P saja" aria-label="Kolom A B P">🗂</button>
                         <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                     </div>
@@ -4269,6 +4270,7 @@ try{window.parent.postMessage({kind:'rdReady'},'*')}catch(e){}
                     <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
+                        <button class="btn-ctrl sheet-cols-btn" onclick="toggleSheetCols()" title="Kolom A, B, P saja" aria-label="Kolom A B P">🗂</button>
                         <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                 </div>
@@ -7558,6 +7560,9 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
     let sheetLastCsv = null;
     const SHEET_TODAY_KEY = 'sheetTodayFilter_v1';
     let sheetTodayOnly = (() => { try { return localStorage.getItem(SHEET_TODAY_KEY) === '1'; } catch (e) { return false; } })();
+    const SHEET_COLS_KEY = 'sheetColsFilter_v1';
+    const SHEET_COLS = [0, 1, 15];   // kolom A, B, P
+    let sheetColsOnly = (() => { try { return localStorage.getItem(SHEET_COLS_KEY) !== '0'; } catch (e) { return true; } })();
     let sheetRows = null;        // data lengkap (tanpa filter)
     let sheetTodayCount = 0;
     let sheetRenderedDay = '';
@@ -7577,6 +7582,10 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
             btn.textContent = '⏱';
             btn.title = sheetAutoOn ? 'Auto: ON (klik untuk matikan)' : 'Auto: OFF (klik untuk nyalakan)';
             btn.classList.toggle('is-off', !sheetAutoOn);
+        });
+        document.querySelectorAll('.sheet-cols-btn').forEach(btn => {
+            btn.classList.toggle('is-active', sheetColsOnly);
+            btn.title = sheetColsOnly ? 'Kolom A, B, P saja: ON (klik untuk semua kolom)' : 'Semua kolom (klik untuk hanya A, B, P)';
         });
         document.querySelectorAll('.sheet-today-btn').forEach(btn => {
             btn.classList.toggle('is-active', sheetTodayOnly);
@@ -7781,7 +7790,17 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
     function renderSheetFiltered() {
         if (!sheetRows) return;
         sheetRenderedDay = sheetTodayKey();
-        renderSheetNative(filterSheetToday(sheetRows));
+        let data = filterSheetToday(sheetRows);
+        if (sheetColsOnly) data = data.map(r => SHEET_COLS.map(i => (r[i] == null ? '' : r[i])));
+        renderSheetNative(data);
+        updateSheetLiveStatus();
+    }
+
+    function toggleSheetCols() {
+        sheetColsOnly = !sheetColsOnly;
+        try { localStorage.setItem(SHEET_COLS_KEY, sheetColsOnly ? '1' : '0'); } catch (e) {}
+        document.querySelectorAll('.sheet-native').forEach(box => { box._rendered = false; });
+        renderSheetFiltered();
         updateSheetLiveStatus();
     }
 
