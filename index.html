@@ -1077,6 +1077,8 @@
         .iframe-container:not(.sheet-mode-native) .sheet-native { display: none; }
         .iframe-container.sheet-mode-native iframe { display: none; }
         .sheet-native-msg { padding: 20px; color: #8e8e93; font-size: 13px; }
+        .sheet-native a { color: #6ea8ff; text-decoration: underline; cursor: pointer; }
+        .sheet-native.light a { color: #1a56db; }
         .btn-ctrl.sheet-today-btn:not(.is-active) { opacity: .55; }
         .btn-ctrl.sheet-today-btn.is-active { opacity: 1; box-shadow: inset 0 0 0 2px #30d158; }
         .sheet-native table {
@@ -7689,6 +7691,26 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
         return /^[-+(]?\s*(rp\.?\s*)?[-+]?\d[\d.,\s]*%?\)?$/i.test(t);
     }
 
+    // Ubah URL (http/https) di dalam sel menjadi link yang bisa diklik (buka di tab baru).
+    function linkifyCell(td, txt) {
+        if (!/https?:\/\//i.test(txt)) return;
+        const re = /https?:\/\/[^\s,;]+/gi;
+        const frag = document.createDocumentFragment();
+        let last = 0, m;
+        while ((m = re.exec(txt))) {
+            if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
+            const a = document.createElement('a');
+            a.href = m[0];
+            a.textContent = m[0];
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            frag.appendChild(a);
+            last = m.index + m[0].length;
+        }
+        if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
+        td.replaceChildren(frag);
+    }
+
     function renderSheetNative(data) {
         document.querySelectorAll('.sheet-native').forEach(box => {
             let tbody = box._tbody;
@@ -7714,6 +7736,7 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
                     const txt = rowData[c];
                     if (td.textContent !== txt) {
                         td.textContent = txt;
+                        linkifyCell(td, txt);
                         td.classList.toggle('num', isNumericText(txt));
                         if (animate && !isNew) {
                             td.classList.remove('flash');
