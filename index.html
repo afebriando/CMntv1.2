@@ -7803,9 +7803,9 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
             const pi = SHEET_COLS.indexOf(15);   // kolom P
             data = data.map((r, idx) => {
                 const out = SHEET_COLS.map(i => (r[i] == null ? '' : r[i]));
-                // Kolom P berisi label (bukan URL)? Pakai URL pertama yang ada di baris yang sama.
+                // Kolom P berisi label (bukan URL)? Pakai URL dari kolom O (cadangan: URL pertama di baris yang sama).
                 if (idx > 0 && pi >= 0 && out[pi].trim() !== '' && !/https?:\/\//i.test(out[pi])) {
-                    const u = r.join(' ').match(/https?:\/\/[^\s,;"]+/i);
+                    const u = String(r[14] == null ? '' : r[14]).match(/https?:\/\/[^\s,;"]+/i) || r.join(' ').match(/https?:\/\/[^\s,;"]+/i);   // utamakan kolom O
                     if (u) out[pi] += '\u0001' + u[0];
                 }
                 return out;
