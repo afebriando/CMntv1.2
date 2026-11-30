@@ -7701,7 +7701,13 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
     }
 
     // Ubah URL (http/https) di dalam sel menjadi link yang bisa diklik (buka di tab baru).
-    function linkifyCell(td, txt) {
+    function linkifyCell(td, txt, lnk) {
+        if (lnk) {   // sel berisi label (mis. "BF EVIDENCE"), tautan diambil dari sel lain di baris yang sama
+            const a = document.createElement('a');
+            a.href = lnk; a.textContent = txt; a.target = '_blank'; a.rel = 'noopener noreferrer';
+            td.replaceChildren(a);
+            return;
+        }
         if (!/https?:\/\//i.test(txt)) return;
         const re = /https?:\/\/[^\s,;]+/gi;
         const frag = document.createDocumentFragment();
@@ -7742,10 +7748,12 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
                     let td = tr.cells[c];
                     const isNew = !td;
                     if (!td) td = tr.insertCell();
-                    const txt = rowData[c];
-                    if (td.textContent !== txt) {
+                    const parts = String(rowData[c]).split('\u0001');
+                    const txt = parts[0], lnk = parts[1] || '';
+                    if (td.textContent !== txt || (td.dataset.lnk || '') !== lnk) {
+                        td.dataset.lnk = lnk;
                         td.textContent = txt;
-                        linkifyCell(td, txt);
+                        linkifyCell(td, txt, lnk);
                         td.classList.toggle('num', isNumericText(txt));
                         if (animate && !isNew) {
                             td.classList.remove('flash');
@@ -7791,7 +7799,18 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
         if (!sheetRows) return;
         sheetRenderedDay = sheetTodayKey();
         let data = filterSheetToday(sheetRows);
-        if (sheetColsOnly) data = data.map(r => SHEET_COLS.map(i => (r[i] == null ? '' : r[i])));
+        if (sheetColsOnly) {
+            const pi = SHEET_COLS.indexOf(15);   // kolom P
+            data = data.map((r, idx) => {
+                const out = SHEET_COLS.map(i => (r[i] == null ? '' : r[i]));
+                // Kolom P berisi label (bukan URL)? Pakai URL pertama yang ada di baris yang sama.
+                if (idx > 0 && pi >= 0 && out[pi].trim() !== '' && !/https?:\/\//i.test(out[pi])) {
+                    const u = r.join(' ').match(/https?:\/\/[^\s,;"]+/i);
+                    if (u) out[pi] += '\u0001' + u[0];
+                }
+                return out;
+            });
+        }
         renderSheetNative(data);
         updateSheetLiveStatus();
     }
