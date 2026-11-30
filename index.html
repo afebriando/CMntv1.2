@@ -1077,10 +1077,6 @@
         .iframe-container:not(.sheet-mode-native) .sheet-native { display: none; }
         .iframe-container.sheet-mode-native iframe { display: none; }
         .sheet-native-msg { padding: 20px; color: #8e8e93; font-size: 13px; }
-        .sheet-native a { color: #6ea8ff; text-decoration: underline; cursor: pointer; }
-        .sheet-native.light a { color: #1a56db; }
-        .btn-ctrl.sheet-today-btn:not(.is-active), .btn-ctrl.sheet-cols-btn:not(.is-active) { opacity: .55; }
-        .btn-ctrl.sheet-today-btn.is-active, .btn-ctrl.sheet-cols-btn.is-active { opacity: 1; box-shadow: inset 0 0 0 2px #30d158; }
         .sheet-native table {
             border-collapse: separate;
             border-spacing: 0;
@@ -1113,6 +1109,11 @@
         .sheet-native.light td { border-color: rgba(0, 0, 0, 0.12); }
         .sheet-native.light tr:first-child td { background: #f1f3f4; }
         .sheet-native.light tr:not(:first-child):hover td { background: rgba(0, 0, 0, 0.05); }
+        /* Link pada Tabel Live (kolom P -> URL dari kolom O) */
+        .sheet-native a { color: #8ab4f8; text-decoration: underline; }
+        .sheet-native a:hover { color: #aecbfa; }
+        .sheet-native.light a { color: #1a56c4; }
+        .sheet-native td.sheet-empty { color: #8e8e93; }
 
         .tab-content {
             display: block;
@@ -1881,10 +1882,9 @@
                             </div>
                         </div>
                         <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
+                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter respon hari ini">📅</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
-                        <button class="btn-ctrl sheet-cols-btn" onclick="toggleSheetCols()" title="Kolom A, B, P saja" aria-label="Kolom A B P">🗂</button>
-                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                     </div>
                 </div>
@@ -3223,7 +3223,7 @@ function renderDRP(){
   $('drpDb').innerHTML=m.sideD.map(x=>`<tr><td>${x.dt?drpDt(x.dt)+' '+drpTm(x.dt):''}</td><td class="n">${x.amt?rp(x.amt):''}</td><td class="w">${esc(x.sales)}</td><td class="w">${esc(x.toko)}</td></tr>`).join('');
   $('drpSb').innerHTML=m.side.map(x=>`<tr><td>${drpDt(x.dt)} ${drpTm(x.dt)}</td><td class="n">${rp(x.amt)}</td><td>${esc(x.ket)}</td></tr>`).join('');
   $('drpSf').innerHTML=`<tr><td>Total</td><td class="n">${rp(m.side.reduce((a,x)=>a+x.amt,0))}</td><td></td></tr>`;
-  $('drpXl').disabled=false; $('drpSend').disabled=false; $('drpBtm').disabled=false; if(typeof drpMergeSync==='function') drpMergeSync();
+  $('drpXl').disabled=false; $('drpSend').disabled=false; $('drpBtm').disabled=false; if(typeof drpMergeSync==='function') drpMergeSync(); if(typeof drpPreviewSoon==='function') drpPreviewSoon();
 }
 function drpDownload(){
   const m=buildDRP(); if(!m) return;
@@ -3350,31 +3350,187 @@ function dmStyleRow(row,r,vec){
 }
 const dmSer=d=>(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds())-Date.UTC(1899,11,30))/864e5;
 
+// ---- teks sel, sharedStrings, catatan sel (dibutuhkan untuk mendeteksi settlement gabungan) ----
+function dmLoadSS(xml){
+  const out=[];if(!xml)return out;
+  const re=/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g;let m;
+  while((m=re.exec(xml)))out.push([...(m[1]||'').replace(/<rPh[\s\S]*?<\/rPh>/g,'').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x=>dmUnesc(x[1])).join(''));
+  return out;
+}
+function dmCellStr(row,col,r,ss){
+  const m=new RegExp('<c r="'+col+r+'"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)').exec(row);if(!m)return '';
+  const t=(/ t="(\w+)"/.exec(m[1])||[])[1],inner=m[2]||'';
+  if(t==='s'){const v=/<v>(\d+)<\/v>/.exec(inner);return v?(ss[+v[1]]||''):''}
+  if(t==='inlineStr')return [...inner.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x=>dmUnesc(x[1])).join('');
+  if(t==='str'){const v=/<v>([\s\S]*?)<\/v>/.exec(inner);return v?dmUnesc(v[1]):''}
+  return '';
+}
+function dmCellV(row,col,r){
+  const m=new RegExp('<c r="'+col+r+'"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)').exec(row);if(!m||!m[2])return '';
+  const v=/<v>([^<]*)<\/v>/.exec(m[2]);return v?v[1]:'';
+}
+function dmParseComments(cx){
+  const o={},re=/<comment ref="([A-Z]+\d+)"[\s\S]*?<\/comment>/g;let m;
+  while((m=re.exec(cx)))o[m[1]]={text:[...m[0].matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(x=>dmUnesc(x[1])).join(''),b:/<rPr>\s*<b\/>/.test(m[0])};
+  return o;
+}
+async function dmReadComments(z,sheetPath){
+  const relPath='xl/worksheets/_rels/'+sheetPath.split('/').pop()+'.rels';
+  if(!z.file(relPath))return {};
+  const relXml=await z.file(relPath).async('string');
+  for(const t of relXml.match(/<Relationship [^>]*\/>/g)||[]){
+    if(!/\/comments"/.test(t))continue;
+    const tg=/Target="([^"]+)"/.exec(t)[1],abs=tg.startsWith('/')?tg.slice(1):'xl/'+tg.replace(/^\.\.\//,'');
+    if(z.file(abs))return dmParseComments(await z.file(abs).async('string'));
+  }
+  return {};
+}
+// semua kombinasi 2..maxN baris menunggu yang jumlahnya persis sama dengan satu kredit rekening
+function dmCombos(items,target,minN,maxN){
+  const res=[],srt=items.slice().sort((a,b)=>b.amt-a.amt);let guard=0;
+  (function dfs(i,left,pick){
+    if(res.length>=30||guard++>300000)return;
+    if(left===0&&pick.length>=minN){res.push(pick.slice());return}
+    if(left<=0||pick.length>=maxN)return;
+    for(let j=i;j<srt.length;j++){if(srt[j].amt>left)continue;pick.push(srt[j]);dfs(j+1,left-srt[j].amt,pick);pick.pop()}
+  })(0,target,[]);
+  return res.map(s=>s.slice().sort((a,b)=>a.r-b.r));
+}
+// pilih satu kombinasi; jika ada beberapa yang mungkin, utamakan satu sales/region + baris berurutan; jika tetap ambigu -> tidak digabung
+function dmPickCombo(sols){
+  if(!sols.length)return null;
+  if(sols.length===1)return sols[0];
+  const same=s=>s.every(x=>x.remark===s[0].remark),consec=s=>s.every((x,i)=>!i||x.r===s[i-1].r+1);
+  for(const f of [s=>same(s)&&consec(s),s=>same(s),s=>consec(s)]){const c=sols.filter(f);if(c.length===1)return c[0]}
+  const key=s=>s.map(x=>x.amt).sort((a,b)=>a-b).join(',');
+  if(sols.every(s=>key(s)===key(sols[0])))return sols.slice().sort((a,b)=>a[0].r-b[0].r)[0];
+  return null;
+}
+// baca satu baris blok menjadi model (untuk ditulis ulang ke posisi baru)
+function dmParseRow(rowStr,r,ss,eff){
+  const o=dmScan(rowStr),num=c=>o[c]&&o[c].kind==='n'?o[c].v:null;
+  const t=num('K')!==null?'L':'I';
+  const amt=t==='L'?num('K'):num('H'),ser=t==='L'?num('J'):num('G'),dl=t==='L'?num('I'):num('F');
+  const dc=t==='L'?['J','K']:['G'];
+  const cmx={};dc.forEach(c=>{if(eff[c+r])cmx[c]=eff[c+r]});
+  return {t,amt,ser,pend:ser===null,dateLit:dl,remark:dmCellStr(rowStr,'N',r,ss),cm:cmx};
+}
+// tulis ulang baris r0..end: baris yang dipertahankan naik mengisi baris yang dibuang, sisa baris di ujung dikosongkan
+function dmRewriteTail(doc,V,keep,r0,newEnd,end){
+  for(let r=r0;r<=end;r++){doc.ensureOwn(r,'F');doc.ensureOwn(r,'I')}
+  for(let r=r0;r<=end;r++){
+    let row=doc.get(r);if(!row)throw new Error('Baris '+r+' tidak ada di sheet');
+    const x=r<=newEnd?keep[r-r0]:null;
+    for(const c of ['G','H','J','K','N'])if(new RegExp('<c r="'+c+r+'"').test(row))row=dmSetCell(row,c,r,{val:['e']});
+    row=dmSetCell(row,'F',r,{val:['f','IF(G'+r+'="","",G'+r+')','']});
+    row=dmSetCell(row,'I',r,{val:['f','IF(J'+r+'="","",J'+r+')','']});
+    if(x){
+      row=dmStyleRow(row,r,dmPick(V,r===newEnd?'last':'mid',x.t,x.pend));
+      const ser=x.ser===null?null:String(x.ser);
+      if(x.t==='I'){
+        if(x.pend){row=dmSetCell(row,'F',r,{val:['n',String(x.dateLit)]});row=dmSetCell(row,'H',r,{val:['n',String(x.amt)]})}
+        else{row=dmSetCell(row,'G',r,{val:['n',ser]});row=dmSetCell(row,'H',r,{val:['n',String(x.amt)]});row=dmSetCell(row,'F',r,{val:['f','IF(G'+r+'="","",G'+r+')',ser]})}
+      }else{
+        if(x.pend){row=dmSetCell(row,'I',r,{val:['n',String(x.dateLit)]});row=dmSetCell(row,'K',r,{val:['n',String(x.amt)]})}
+        else{row=dmSetCell(row,'J',r,{val:['n',ser]});row=dmSetCell(row,'K',r,{val:['n',String(x.amt)]});row=dmSetCell(row,'I',r,{val:['f','IF(J'+r+'="","",J'+r+')',ser]})}
+      }
+      row=dmSetCell(row,'N',r,{val:['s',x.remark||'']});
+    }
+    doc.put(r,row);
+  }
+}
+
 // ---- isi waktu pada baris kemarin yang masih "menunggu" ----
-function dmFillPending(doc,bl,m,V){
-  const out={filled:[],removed:[],unbold:[],pendingG:0,pendingJ:0};
+// 1) nominal sama persis dengan satu kredit rekening -> isi jam
+// 2) beberapa baris menunggu yang jumlahnya sama dengan SATU kredit rekening (settlement QR digabung) -> jadi satu baris, baris sisanya dibuang
+function dmFillPending(doc,bl,m,V,ctxd){
+  const ss=(ctxd&&ctxd.ss)||[],cm=(ctxd&&ctxd.cm)||{};
+  const out={filled:[],removed:[],unbold:[],pendingG:0,pendingJ:0,detail:[],cmAdd:[],dropRows:[],newUsed:bl.used,skipped:[]};
   if(!bl.starts.length)return out;
   const s0=bl.starts[bl.starts.length-1];
   const poolG=(m.side||[]).map(x=>({dt:x.dt,amt:Math.round(x.amt)})).sort((a,b)=>a.dt-b.dt);
   const poolJ=[...(m.sideT||[]),...(m.earlyL||[])].map(x=>({dt:x.dt,amt:Math.round(x.amt)})).sort((a,b)=>a.dt-b.dt);
   const take=(pool,amt)=>{const i=pool.findIndex(p=>!p.used&&p.amt===Math.round(amt));if(i<0)return null;pool[i].used=true;return pool[i]};
+  const eff=Object.assign({},cm),leftJ=[];
+  const names=r=>{const c=cm['K'+r];return c?String(c.text).split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[]};
+  const fmtDt=d=>String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0');
   for(let r=s0;r<=bl.used;r++){
     const o=bl.rows[r];if(!o)continue;
     for(const [tc,ac,dc,pool,lab] of [['G','H','F',poolG,'pendingG'],['J','K','I',poolJ,'pendingJ']]){
       if(!(o[ac]&&o[ac].kind==='n'&&o[ac].v>0))continue;
       if(o[tc]&&o[tc].kind!==null)continue; // sudah terisi
       out[lab]++;
-      const hit=take(pool,o[ac].v);if(!hit)continue;
-      const ser=dmSer(hit.dt),day=Math.floor(ser),frac=ser-day;
+      const hit=take(pool,o[ac].v);
+      if(!hit){if(tc==='J')leftJ.push({r,amt:Math.round(o[ac].v),remark:dmCellStr(doc.get(r),'N',r,ss).trim()});continue}
+      const ser=dmSer(hit.dt);
       doc.ensureOwn(r,dc);
       let row=doc.get(r);
-      // pola Unduh Excel DRP: kolom jam berisi tanggal+jam penuh, kolom tanggal = rumus IF(jam=\"\",\"\",jam)
+      // pola Unduh Excel DRP: kolom jam berisi tanggal+jam penuh, kolom tanggal = rumus IF(jam="","",jam)
       row=dmSetCell(row,tc,r,{val:['n',String(ser)]});
-      row=dmSetCell(row,dc,r,{val:['f','IF('+tc+r+'=\"\",\"\",'+tc+r+')',String(ser)]});
+      row=dmSetCell(row,dc,r,{val:['f','IF('+tc+r+'="","",'+tc+r+')',String(ser)]});
       doc.put(r,row);
       if(tc==='J'&&V&&V['mid|L|false']&&V['mid|L|false'].J!=null){row=doc.get(r);doc.put(r,dmSetCell(row,'J',r,{s:V['mid|L|false'].J}))}
       out.filled.push(tc+r);out.removed.push(tc+r);out.unbold.push(ac+r);
+      delete eff[tc+r];if(eff[ac+r])eff[ac+r]={text:eff[ac+r].text,b:false};
+      out.detail.push({kind:'single',amt:Math.round(o[ac].v),dt:hit.dt,when:fmtDt(hit.dt),stores:tc==='J'?names(r):[]});
     }
+  }
+  // ---- settlement digabung: beberapa baris menunggu = satu kredit rekening ----
+  const poolRest=poolJ.filter(p=>!p.used);
+  if(leftJ.length>1&&poolRest.length){
+    // semua baris setelah baris pertama blok harus berupa baris data biasa (K atau H berisi angka) agar aman digeser
+    let safe=true;
+    for(let r=s0+1;r<=bl.used;r++){const o=bl.rows[r];if(!o||!((o.K&&o.K.kind==='n')||(o.H&&o.H.kind==='n'))){safe=false;break}}
+    if(!safe)out.skipped.push('Ada baris kosong/tak dikenal di blok kemarin, penggabungan settlement dilewati.');
+    else{
+      const qrPend=leftJ.filter(x=>cm['J'+x.r]&&/MENUNGGU/i.test(cm['J'+x.r].text)),usedRows=new Set(),groups=[];
+      for(const b of poolRest){
+        const avail=leftJ.filter(x=>!usedRows.has(x.r));if(avail.length<2)break;
+        let sols=[];const byRemark={};avail.forEach(x=>(byRemark[x.remark]=byRemark[x.remark]||[]).push(x));
+        Object.values(byRemark).forEach(g=>{if(g.length>1)sols.push(...dmCombos(g,b.amt,2,6))});
+        if(!sols.length){const q=qrPend.filter(x=>!usedRows.has(x.r));if(q.length>1)sols=dmCombos(q,b.amt,2,4)}
+        if(!sols.length)continue;
+        const pick=dmPickCombo(sols);
+        if(!pick){out.skipped.push('Settlement Rp '+rp(b.amt).slice(3)+' cocok dengan lebih dari satu kombinasi transaksi menunggu, tidak digabung otomatis.');continue}
+        b.used=true;pick.forEach(x=>usedRows.add(x.r));groups.push({pick,b});
+      }
+      for(const {pick,b} of groups){
+        const r1=pick[0].r,total=pick.reduce((a,x)=>a+x.amt,0),ser=dmSer(b.dt),lines=[];
+        pick.forEach(x=>{
+          const ls=names(x.r);
+          if(ls.length>1)lines.push(...ls);
+          else if(ls.length===1)lines.push(/Rp\s*[\d.,]+/.test(ls[0])?ls[0]:ls[0]+' '+rp(x.amt));
+          else lines.push(rp(x.amt));
+        });
+        const rem=[...new Set(pick.map(x=>x.remark).filter(Boolean))].join(' + ');
+        doc.ensureOwn(r1,'I');
+        let row=doc.get(r1);
+        row=dmSetCell(row,'J',r1,{val:['n',String(ser)]});
+        row=dmSetCell(row,'K',r1,{val:['n',String(total)]});
+        row=dmSetCell(row,'I',r1,{val:['f','IF(J'+r1+'="","",J'+r1+')',String(ser)]});
+        if(rem)row=dmSetCell(row,'N',r1,{val:['s',rem]});
+        doc.put(r1,row);
+        pick.forEach((x,i)=>{out.filled.push('J'+x.r);out.removed.push('J'+x.r);delete eff['J'+x.r];if(i){out.dropRows.push(x.r);delete eff['K'+x.r];out.removed.push('K'+x.r)}});
+        eff['K'+r1]={text:lines.join('\n'),b:false};
+        out.detail.push({kind:'combo',amt:total,dt:b.dt,when:fmtDt(b.dt),stores:lines,rows:pick.map(x=>x.r)});
+      }
+    }
+  }
+  // ---- buang baris sisa gabungan: baris sesudahnya naik, blok memendek ----
+  if(out.dropRows.length){
+    const drop=new Set(out.dropRows),r0=Math.min(...drop),end=bl.used,newEnd=end-drop.size,keep=[];
+    for(let r=r0;r<=end;r++)if(!drop.has(r))keep.push(dmParseRow(doc.get(r),r,ss,eff));
+    for(let r=r0;r<=end;r++)for(const c of ['G','J','K'])if(cm[c+r])out.removed.push(c+r);
+    dmRewriteTail(doc,V,keep,r0,newEnd,end);
+    keep.forEach((x,i)=>{const nr=r0+i;for(const [c,ci] of [['G',6],['J',9],['K',10]])if(x.cm[c])out.cmAdd.push({ref:c+nr,r:nr,c:ci,text:x.cm[c].text,b:x.cm[c].b})});
+    // catatan baris gabungan yang posisinya sebelum baris pertama yang dibuang
+    for(const d of out.detail)if(d.kind==='combo'&&d.rows[0]<r0&&eff['K'+d.rows[0]]){out.cmAdd.push({ref:'K'+d.rows[0],r:d.rows[0],c:10,text:eff['K'+d.rows[0]].text,b:false});out.removed.push('K'+d.rows[0])}
+    // rumus total di baris pertama blok mengikuti ujung blok yang baru
+    let fr=doc.get(s0);
+    fr=dmSetCell(fr,'L',s0,{val:['f','SUM(H'+s0+':H'+newEnd+')-C'+s0,dmCellV(fr,'L',s0)]});
+    fr=dmSetCell(fr,'M',s0,{val:['f','SUM(K'+s0+':K'+newEnd+')-D'+s0,dmCellV(fr,'M',s0)]});
+    doc.put(s0,fr);
+    out.newUsed=newEnd;out.removed=[...new Set(out.removed)];
   }
   return out;
 }
@@ -3552,8 +3708,8 @@ function dmLine(doc,r,side,ST){
 
 // ---- proses utama ----
 // buf: ArrayBuffer file DRP kemarin; m: hasil buildDRP(); selISO: 'YYYY-MM-DD'
-async function dmMerge(buf,m,selISO,author){
-  author=author||'Aulia Febriando';
+async function dmMerge(buf,m,selISO,author,opts){
+  author=author||'Aulia Febriando';opts=opts||{};
   const z=await JSZip.loadAsync(buf,{createFolders:false});
   if(!z.file('xl/workbook.xml'))throw new Error('File bukan workbook Excel (.xlsx) yang valid.');
   let wb=await z.file('xl/workbook.xml').async('string');
@@ -3585,8 +3741,13 @@ async function dmMerge(buf,m,selISO,author){
   // gaya dari blok terakhir
   const V=dmVectors(prevBl);
   // 1) isi jam "menunggu" milik blok kemarin
-  const fill=dmFillPending(prevDoc,prevBl,m,V);
+  let ssArr=[];if(z.file('xl/sharedStrings.xml'))ssArr=dmLoadSS(await z.file('xl/sharedStrings.xml').async('string'));
+  const cmPrev=await dmReadComments(z,prev.path);
+  const fill=dmFillPending(prevDoc,prevBl,m,V,{ss:ssArr,cm:cmPrev});
   log.filled=fill.filled.length;log.pending=fill.pendingG+fill.pendingJ;log.prevSheet=prev.name.trim();
+  log.detail=fill.detail;log.skipped=fill.skipped;log.dropped=fill.dropRows.length;
+  if(opts.dry)return {log};
+  if(fill.dropRows.length)prevBl.used=fill.newUsed;
   // 2) sheet tujuan
   const ctx={ct:[],max:0,nextBlock(){return ++this.max}};
   // nomor blok VML unik di seluruh workbook
@@ -3628,10 +3789,10 @@ async function dmMerge(buf,m,selISO,author){
     if(wr.comments.length)await dmPatchComments(z,tpath,wr.comments,[],author,ctx);
     else tdoc.xml=tdoc.xml.replace(/<legacyDrawing r:id="[^"]*"\/>/,'');
   }else{
-    if(tdoc===prevDoc){await dmPatchComments(z,tpath,wr.comments,fill.removed,author,ctx)}
+    if(tdoc===prevDoc){await dmPatchComments(z,tpath,fill.cmAdd.concat(wr.comments),fill.removed,author,ctx)}
     else{await dmPatchComments(z,tpath,wr.comments,[],author,ctx)}
   }
-  if(created||tdoc!==prevDoc){if(fill.removed.length)await dmPatchComments(z,prev.path,[],fill.removed,author,ctx)}
+  if(created||tdoc!==prevDoc){if(fill.removed.length||fill.cmAdd.length)await dmPatchComments(z,prev.path,fill.cmAdd,fill.removed,author,ctx)}
   // 4) simpan sheet
   for(const p of Object.keys(docs))z.file(p,docs[p].xml,{createFolders:false});
   // 5) workbook: hitung ulang saat dibuka, buang calcChain
@@ -3657,11 +3818,36 @@ async function drpPrevLoad(f){
     drpPrevBuf=b;drpPrevName=f.name;
     drpPrevMsg('DRP kemarin dimuat: '+f.name+' ('+Math.round(b.byteLength/1024)+' KB). Klik "Gabung ke DRP Kemarin" untuk menggabungkan Sales Report tanggal terpilih.');
   }catch(e){drpPrevBuf=null;drpPrevName='';drpPrevMsg('Gagal membaca file DRP kemarin: '+(e&&e.message||e),true)}
-  drpMergeSync();
+  drpMergeSync();drpPreviewSoon();
+}
+function drpSettleText(L){
+  const d=(L&&L.detail)||[],c=d.filter(x=>x.kind==='combo'),sg=d.filter(x=>x.kind==='single'&&x.stores.length);
+  let t='';
+  if(c.length)t+=' Settlement QR digabung: '+c.map(x=>x.stores.map(s=>s.replace(/\s*Rp\s*[\d.,]+$/,'')).join(' + ')+' = '+rp(x.amt)+' (masuk '+x.when+', '+x.rows.length+' baris jadi 1)').join('; ')+'.';
+  if(sg.length)t+=' Settlement 1:1: '+sg.map(x=>x.stores[0]+' '+rp(x.amt)+' ('+x.when+')').join('; ')+'.';
+  if(L&&L.skipped&&L.skipped.length)t+=' Catatan: '+L.skipped.join(' ');
+  return t;
+}
+let drpPrevTimer=0,drpPrevTok=0,drpMerging=false;
+function drpPreviewSoon(){
+  if(!drpPrevBuf||drpMerging)return;
+  clearTimeout(drpPrevTimer);drpPrevTimer=setTimeout(drpPreview,400);
+}
+async function drpPreview(){
+  const tok=++drpPrevTok;
+  if(!drpPrevBuf||drpMerging)return;
+  let m;try{m=buildDRP()}catch(e){return}
+  if(!m)return;
+  try{
+    const r=await dmMerge(drpPrevBuf,m,drpSel,undefined,{dry:true});
+    if(tok!==drpPrevTok||drpMerging)return;
+    const L=r.log,det=drpSettleText(L);
+    drpPrevMsg('DRP kemarin dimuat: '+drpPrevName+'. Baris menunggu settlement di blok terakhir: '+L.pending+', terdeteksi sudah cair di rekening: '+L.filled+'.'+(det||' Belum ada settlement yang cocok.')+' Klik "Gabung ke DRP Kemarin" untuk menerapkan.',false);
+  }catch(e){if(tok===drpPrevTok&&!drpMerging)drpPrevMsg('DRP kemarin dimuat: '+drpPrevName+'. Pratinjau settlement: '+(e&&e.message||e),false)}
 }
 async function drpMergeRun(){
   const m=buildDRP();if(!m||!drpPrevBuf)return;
-  const btn=$('drpMerge'),old=btn.textContent;btn.disabled=true;btn.textContent='Menggabungkan…';
+  const btn=$('drpMerge'),old=btn.textContent;btn.disabled=true;btn.textContent='Menggabungkan…';drpMerging=true;
   try{
     const r=await dmMerge(drpPrevBuf,m,drpSel), L=r.log;
     const ok=await saveFile(r.name,r.buf);
@@ -3669,10 +3855,10 @@ async function drpMergeRun(){
       const u=URL.createObjectURL(new Blob([r.buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       const a=document.createElement('a');a.href=u;a.download=r.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);
     }
-    let t='Selesai: '+r.name+'. Sheet "'+L.sheet+'"'+(L.created?' dibuat baru dengan pola sheet "'+L.prevSheet+'"':'')+', baris '+L.start+' sampai '+L.end+'. Jam menunggu kemarin terisi: '+L.filled+' dari '+L.pending+(L.pending>L.filled?' (sisanya belum ada pasangan di rekening, catatan "menunggu" dibiarkan)':'')+'.';
+    let t='Selesai: '+r.name+'. Sheet "'+L.sheet+'"'+(L.created?' dibuat baru dengan pola sheet "'+L.prevSheet+'"':'')+', baris '+L.start+' sampai '+L.end+'. Jam menunggu kemarin terisi: '+L.filled+' dari '+L.pending+(L.pending>L.filled?' (sisanya belum ada pasangan di rekening, catatan "menunggu" dibiarkan)':'')+'.'+drpSettleText(L);
     drpPrevMsg(t,false);
   }catch(e){drpPrevMsg('Gagal menggabungkan: '+(e&&e.message||e),true)}
-  finally{btn.textContent=old;drpMergeSync()}
+  finally{btn.textContent=old;drpMerging=false;drpMergeSync()}
 }
 
 // ---------- Events ----------
@@ -4268,10 +4454,9 @@ try{window.parent.postMessage({kind:'rdReady'},'*')}catch(e){}
                 <span class="webview-title">📄 Full Google Sheets View</span>
                 <div class="webview-controls">
                     <button class="btn-ctrl btn-theme" onclick="toggleSheetTheme()" title="Dark / Light" aria-label="Dark / Light">🌓</button>
+                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter respon hari ini">📅</button>
                         <button class="btn-ctrl sheet-mode-btn" onclick="toggleSheetMode()" title="Mode: Tabel (klik untuk ganti ke tampilan asli Google)" aria-label="Ganti mode">🧾</button>
                         <button class="btn-ctrl sheet-auto-btn" onclick="toggleSheetAuto()" title="Auto: ON (klik untuk matikan)" aria-label="Auto update">⏱</button>
-                        <button class="btn-ctrl sheet-cols-btn" onclick="toggleSheetCols()" title="Kolom A, B, P saja" aria-label="Kolom A B P">🗂</button>
-                        <button class="btn-ctrl sheet-today-btn" onclick="toggleSheetToday()" title="Filter: respon hari ini" aria-label="Filter hari ini">📅</button>
                         <button class="btn-ctrl" onclick="refreshSheet()" title="Refresh" aria-label="Refresh">🔄</button>
                 </div>
             </div>
@@ -7558,14 +7743,74 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
     let sheetFetching = false;
     let sheetHasData = false;
     let sheetLastCsv = null;
-    const SHEET_TODAY_KEY = 'sheetTodayFilter_v1';
-    let sheetTodayOnly = (() => { try { return localStorage.getItem(SHEET_TODAY_KEY) === '1'; } catch (e) { return false; } })();
-    const SHEET_COLS_KEY = 'sheetColsFilter_v1';
-    const SHEET_COLS = [0, 1, 15];   // kolom A, B, P
-    let sheetColsOnly = (() => { try { return localStorage.getItem(SHEET_COLS_KEY) !== '0'; } catch (e) { return true; } })();
-    let sheetRows = null;        // data lengkap (tanpa filter)
+
+    // ----- Filter respon hari ini: tampilkan kolom A, B, P; kolom P menjadi link dari kolom O -----
+    const SHEET_TODAY_KEY = 'sheetTodayOnly_v1';
+    const SHEET_COL_A = 0, SHEET_COL_B = 1, SHEET_COL_O = 14, SHEET_COL_P = 15;
+    let sheetTodayOnly = true;           // true = hanya respon hari ini (kolom A, B, P)
     let sheetTodayCount = 0;
+    let sheetLastData = null;            // hasil parse terakhir (untuk render ulang tanpa fetch)
     let sheetRenderedDay = '';
+    try { if (localStorage.getItem(SHEET_TODAY_KEY) === '0') sheetTodayOnly = false; } catch (e) {}
+
+    function sheetTodayKey() {
+        const d = new Date();
+        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    }
+
+    // Timestamp Google Form: "30/11/2026 14:36:05" (dd/MM/yyyy). Juga mengenali yyyy-MM-dd dan MM/dd/yyyy.
+    function sheetDateKey(txt) {
+        const m = String(txt || '').trim().match(/^(\d{1,4})[\/\-.](\d{1,2})[\/\-.](\d{1,4})/);
+        if (!m) return 0;
+        let y, mo, d;
+        if (m[1].length === 4) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+        else {
+            y = +m[3]; if (y < 100) y += 2000;
+            if (+m[2] > 12 && +m[1] <= 12) { mo = +m[1]; d = +m[2]; }   // format bulan/hari
+            else { d = +m[1]; mo = +m[2]; }                              // format hari/bulan
+        }
+        return y * 10000 + mo * 100 + d;
+    }
+
+    // Ambil URL dari kolom O (boleh berisi beberapa link: diambil yang pertama). Hanya http/https.
+    function sheetPickUrl(o, p) {
+        const find = t => { const m = String(t || '').match(/https?:\/\/[^\s,;"'<>]+/i); return m ? m[0] : ''; };
+        return find(o) || find(p);
+    }
+
+    // Ubah baris CSV menjadi tampilan: tiap sel berupa {t: teks, h: href}
+    function buildSheetView(data) {
+        const plain = data.map(r => r.map(t => ({ t })));
+        if (!sheetTodayOnly) { sheetTodayCount = 0; return plain; }
+
+        const cell = (r, i) => String(r[i] == null ? '' : r[i]).trim();
+        const out = [[SHEET_COL_A, SHEET_COL_B, SHEET_COL_P].map(i => ({ t: data.length ? cell(data[0], i) : '' }))];
+        const today = sheetTodayKey();
+        let count = 0;
+        for (let r = 1; r < data.length; r++) {
+            const row = data[r];
+            if (sheetDateKey(cell(row, SHEET_COL_A)) !== today) continue;
+            count++;
+            out.push([
+                { t: cell(row, SHEET_COL_A) },
+                { t: cell(row, SHEET_COL_B) },
+                { t: cell(row, SHEET_COL_P), h: sheetPickUrl(row[SHEET_COL_O], row[SHEET_COL_P]) }
+            ]);
+        }
+        sheetTodayCount = count;
+        if (!count) out.push([{ t: 'Belum ada respon hari ini', empty: true }, { t: '' }, { t: '' }]);
+        return out;
+    }
+
+    function toggleSheetToday() {
+        sheetTodayOnly = !sheetTodayOnly;
+        try { localStorage.setItem(SHEET_TODAY_KEY, sheetTodayOnly ? '1' : '0'); } catch (e) {}
+        if (sheetLastData) {
+            document.querySelectorAll('.sheet-native').forEach(box => { box._rendered = false; });  // tanpa efek kedip
+            renderSheetNative(sheetLastData);
+        }
+        updateSheetLiveStatus();
+    }
 
     function updateSheetLiveStatus() {
         const time = sheetLastUpdate ? sheetLastUpdate.toLocaleTimeString('id-ID') : '';
@@ -7575,7 +7820,8 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
                 el.style.color = '#ff9f0a';
                 return;
             }
-            el.textContent = sheetAutoOn ? `● LIVE${time ? ' · ' + time : ''}${sheetTodayOnly ? ' · hari ini: ' + sheetTodayCount : ''}` : '○ Auto mati';
+            const extra = (sheetMode === 'native' && sheetTodayOnly && sheetHasData) ? ` · hari ini: ${sheetTodayCount}` : '';
+            el.textContent = (sheetAutoOn ? `● LIVE${time ? ' · ' + time : ''}` : '○ Auto mati') + extra;
             el.style.color = sheetAutoOn ? 'var(--ios-green, #30d158)' : '#8e8e93';
         });
         document.querySelectorAll('.sheet-auto-btn').forEach(btn => {
@@ -7583,13 +7829,9 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
             btn.title = sheetAutoOn ? 'Auto: ON (klik untuk matikan)' : 'Auto: OFF (klik untuk nyalakan)';
             btn.classList.toggle('is-off', !sheetAutoOn);
         });
-        document.querySelectorAll('.sheet-cols-btn').forEach(btn => {
-            btn.classList.toggle('is-active', sheetColsOnly);
-            btn.title = sheetColsOnly ? 'Kolom A, B, P saja: ON (klik untuk semua kolom)' : 'Semua kolom (klik untuk hanya A, B, P)';
-        });
         document.querySelectorAll('.sheet-today-btn').forEach(btn => {
-            btn.classList.toggle('is-active', sheetTodayOnly);
-            btn.title = sheetTodayOnly ? 'Filter hari ini: ON (klik untuk tampilkan semua)' : 'Filter hari ini: OFF (klik untuk hanya respon hari ini)';
+            btn.title = sheetTodayOnly ? 'Filter: hanya respon hari ini (klik untuk tampilkan semua)' : 'Filter: semua respon (klik untuk hanya hari ini)';
+            btn.classList.toggle('is-off', !sheetTodayOnly);
         });
         document.querySelectorAll('.sheet-mode-btn').forEach(btn => {
             btn.textContent = sheetMode === 'native' ? '🧾' : '🖼';
@@ -7700,33 +7942,10 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
         return /^[-+(]?\s*(rp\.?\s*)?[-+]?\d[\d.,\s]*%?\)?$/i.test(t);
     }
 
-    // Ubah URL (http/https) di dalam sel menjadi link yang bisa diklik (buka di tab baru).
-    function linkifyCell(td, txt, lnk) {
-        if (lnk) {   // sel berisi label (mis. "BF EVIDENCE"), tautan diambil dari sel lain di baris yang sama
-            const a = document.createElement('a');
-            a.href = lnk; a.textContent = txt; a.target = '_blank'; a.rel = 'noopener noreferrer';
-            td.replaceChildren(a);
-            return;
-        }
-        if (!/https?:\/\//i.test(txt)) return;
-        const re = /https?:\/\/[^\s,;]+/gi;
-        const frag = document.createDocumentFragment();
-        let last = 0, m;
-        while ((m = re.exec(txt))) {
-            if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
-            const a = document.createElement('a');
-            a.href = m[0];
-            a.textContent = m[0];
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            frag.appendChild(a);
-            last = m.index + m[0].length;
-        }
-        if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
-        td.replaceChildren(frag);
-    }
-
-    function renderSheetNative(data) {
+    function renderSheetNative(rawData) {
+        sheetLastData = rawData;
+        sheetRenderedDay = String(sheetTodayKey());
+        const data = buildSheetView(rawData);
         document.querySelectorAll('.sheet-native').forEach(box => {
             let tbody = box._tbody;
             if (!tbody) {
@@ -7748,13 +7967,25 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
                     let td = tr.cells[c];
                     const isNew = !td;
                     if (!td) td = tr.insertCell();
-                    const parts = String(rowData[c]).split('\u0001');
-                    const txt = parts[0], lnk = parts[1] || '';
-                    if (td.textContent !== txt || (td.dataset.lnk || '') !== lnk) {
-                        td.dataset.lnk = lnk;
-                        td.textContent = txt;
-                        linkifyCell(td, txt, lnk);
-                        td.classList.toggle('num', isNumericText(txt));
+                    const cellData = rowData[c];
+                    const txt = cellData.t;
+                    const href = cellData.h || '';
+                    const curA = td.firstElementChild && td.firstElementChild.tagName === 'A' ? td.firstElementChild : null;
+                    const curHref = curA ? curA.getAttribute('href') : '';
+                    td.classList.toggle('sheet-empty', !!cellData.empty);
+                    if (td.textContent !== txt || curHref !== href) {
+                        td.textContent = '';
+                        if (href && txt) {
+                            const a = document.createElement('a');
+                            a.href = href;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            a.textContent = txt;
+                            td.appendChild(a);
+                        } else {
+                            td.textContent = txt;
+                        }
+                        td.classList.toggle('num', !href && isNumericText(txt));
                         if (animate && !isNew) {
                             td.classList.remove('flash');
                             void td.offsetWidth;
@@ -7774,72 +8005,6 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
         });
     }
 
-    function sheetTodayKey() {
-        const t = new Date();
-        return t.getFullYear() + '-' + (t.getMonth() + 1) + '-' + t.getDate();
-    }
-
-    // Baris pertama = judul kolom. Kolom A = Timestamp (dd/mm/yyyy hh:mm:ss).
-    function filterSheetToday(rows) {
-        if (!sheetTodayOnly || !rows || rows.length < 2) { sheetTodayCount = 0; return rows; }
-        const t = new Date(), d = t.getDate(), mo = t.getMonth() + 1, y = t.getFullYear();
-        const out = [rows[0]];
-        for (let i = 1; i < rows.length; i++) {
-            const m = String(rows[i][0]).trim().match(/^(\d{1,4})[\/\-.](\d{1,2})[\/\-.](\d{1,4})/);
-            if (!m) continue;
-            const a = +m[1], b = +m[2], c = +m[3];
-            const ok = m[1].length === 4 ? (a === y && b === mo && c === d) : (a === d && b === mo && c === y);
-            if (ok) out.push(rows[i]);
-        }
-        sheetTodayCount = out.length - 1;
-        return out;
-    }
-
-    function renderSheetFiltered() {
-        if (!sheetRows) return;
-        sheetRenderedDay = sheetTodayKey();
-        let data = filterSheetToday(sheetRows);
-        if (sheetColsOnly) {
-            const pi = SHEET_COLS.indexOf(15);   // kolom P
-            data = data.map((r, idx) => {
-                const out = SHEET_COLS.map(i => (r[i] == null ? '' : r[i]));
-                // Kolom P berisi label (bukan URL)? Pakai URL dari kolom O (cadangan: URL pertama di baris yang sama).
-                if (idx > 0 && pi >= 0 && out[pi].trim() !== '' && !/https?:\/\//i.test(out[pi])) {
-                    const u = String(r[14] == null ? '' : r[14]).match(/https?:\/\/[^\s,;"]+/i) || r.join(' ').match(/https?:\/\/[^\s,;"]+/i);   // utamakan kolom O
-                    if (u) out[pi] += '\u0001' + u[0];
-                }
-                return out;
-            });
-        }
-        renderSheetNative(data);
-        updateSheetLiveStatus();
-    }
-
-    function toggleSheetCols() {
-        sheetColsOnly = !sheetColsOnly;
-        try { localStorage.setItem(SHEET_COLS_KEY, sheetColsOnly ? '1' : '0'); } catch (e) {}
-        document.querySelectorAll('.sheet-native').forEach(box => { box._rendered = false; });
-        renderSheetFiltered();
-        updateSheetLiveStatus();
-    }
-
-    function toggleSheetToday() {
-        sheetTodayOnly = !sheetTodayOnly;
-        try { localStorage.setItem(SHEET_TODAY_KEY, sheetTodayOnly ? '1' : '0'); } catch (e) {}
-        // Filter hanya bisa di mode Tabel; kalau sedang mode asli, pindah ke Tabel.
-        if (sheetTodayOnly && sheetMode !== 'native') {
-            sheetMode = 'native';
-            try { localStorage.setItem(SHEET_MODE_KEY, sheetMode); } catch (e) {}
-            sheetStatusNote = '';
-            sheetHasData = false;
-            applySheetMode();
-            refreshSheet();
-        }
-        document.querySelectorAll('.sheet-native').forEach(box => { box._rendered = false; });   // tanpa efek kedip
-        renderSheetFiltered();
-        updateSheetLiveStatus();
-    }
-
     async function fetchSheetNative() {
         if (sheetFetching) return;
         sheetFetching = true;
@@ -7851,11 +8016,9 @@ Total								1.078.576.350		159.283.662	137.040.000	2.165.800	0	20.331.200	759.7
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const text = await res.text();
             if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('Sheet tidak dibagikan publik');
-            // render ulang jika data berubah, atau hari berganti saat filter "hari ini" aktif
-            if (text !== sheetLastCsv || (sheetTodayOnly && sheetRenderedDay !== sheetTodayKey())) {
+            if (text !== sheetLastCsv || sheetRenderedDay !== String(sheetTodayKey())) {   // tidak ada perubahan -> lewati render
                 sheetLastCsv = text;
-                sheetRows = normalizeSheetRows(parseCsv(text));
-                renderSheetFiltered();
+                renderSheetNative(normalizeSheetRows(parseCsv(text)));
             }
             sheetHasData = true;
             sheetStatusNote = '';
